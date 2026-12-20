@@ -13,10 +13,11 @@
 
 namespace ls_ns {
 
-/// @brief Allocate com_mod.R and com_mod.Val arrays.
+/// @brief Allocate the linear system arrays and clear the previous assembly's rank-one terms.
 ///
 /// Modifies:
 ///    com_mod.R - Residual vector
+///    com_mod.rank_one_terms - Factored contributions to the LHS
 ///    com_mod.Val - LHS matrix 
 ///
 /// Reproduces 'SUBROUTINE LSALLOC(lEq)'.
@@ -28,6 +29,7 @@ void ls_alloc(ComMod& com_mod, eqType& lEq)
   int gtnNo = com_mod.gtnNo;
   auto& lhs = com_mod.lhs;
 
+  com_mod.rank_one_terms.clear();
   com_mod.R.resize(dof,tnNo);
 
   lEq.linear_algebra->alloc(com_mod, lEq);

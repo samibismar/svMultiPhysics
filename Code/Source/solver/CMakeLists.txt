@@ -202,6 +202,7 @@ set(CSRCS
   Array3.h Array3.cpp 
   Array.h Array.cpp
   LinearAlgebra.h LinearAlgebra.cpp
+  RankOneTerms.h RankOneTerms.cpp
   FsilsLinearAlgebra.h FsilsLinearAlgebra.cpp
   PetscLinearAlgebra.h PetscLinearAlgebra.cpp
   TrilinosLinearAlgebra.h TrilinosLinearAlgebra.cpp

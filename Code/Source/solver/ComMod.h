@@ -20,6 +20,7 @@
 #include "Fibers.h"
 #include "prestrain.h"
 #include "Parameters.h"
+#include "RankOneTerms.h"
 #include "RobinBoundaryCondition.h"
 #include "SolutionStates.h"
 #include "Timer.h"
@@ -1650,6 +1651,9 @@ class ComMod {
     ComMod();
     ~ComMod();
 
+    /// @brief Submit an unscaled contribution using the current mesh's local node indices.
+    void add_rank_one_term(const svmp::RankOneTerm& term);
+
     //----- bool members -----//
 
     /// @brief Whether there is a requirement to update mesh and Dn-Do variables
@@ -1891,6 +1895,9 @@ class ComMod {
 
     /// @brief LHS matrix
     Array<double>  Val;
+
+    /// @brief Factored contributions to the current equation's linear operator.
+    svmp::RankOneTerms rank_one_terms;
 
     /// @brief Position vector of mesh nodes (in ref config)
     Array<double>  x;

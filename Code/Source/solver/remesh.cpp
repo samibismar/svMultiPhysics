@@ -1901,6 +1901,7 @@ void remesh_restart(Simulation* simulation)
   com_mod.iblank.clear();
   com_mod.R.clear();
   com_mod.Val.clear();
+  com_mod.rank_one_terms.clear();
   com_mod.Bf.clear();
 
   cplBC.nFa = 0;

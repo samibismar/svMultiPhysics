@@ -46,6 +46,11 @@ ComMod::~ComMod()
 {
 }
 
+void ComMod::add_rank_one_term(const svmp::RankOneTerm& term)
+{
+  rank_one_terms.add(term, lhs.map, lhs.mynNo);
+}
+
 ///////////////////////
 //   a d j T y p e   //
 ///////////////////////
