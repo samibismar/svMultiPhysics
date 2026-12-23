@@ -5,6 +5,7 @@
 #define COUPLED_BOUNDARY_CONDITION_H
 
 #include "CmMod.h"
+#include "RankOneTerms.h"
 #include "SolutionStates.h"
 #include "consts.h"
 #include <exception>
@@ -17,12 +18,9 @@
 
 // Forward declarations to avoid heavy includes
 class LPNSolverInterface;
+class bcType;
 class faceType;
 class ComMod;
-
-namespace fsi_linear_solver {
-    class FSILS_faceType;
-}
 
 /// @brief Cap-surface nodal state: \c n_cap columns, column \c a is cap node \c a (same order as cap face \c gN / broadcast id list).
 struct CapGlobalMeshState {
@@ -313,7 +311,7 @@ private:
     /// @brief Cap-only mesh state for integration (columns 0..n_cap-1); refreshed by \ref gather_global_mesh_state.
     mutable CapGlobalMeshState cap_global_mesh_state_;
 
-    /// @brief Simulation \c CmMod copy; set in \c distribute() for cap MPI (e.g. \c append_cap_flowrate_derivative).
+    /// @brief Simulation \c CmMod copy; set in \c distribute() for cap MPI (e.g. \c assemble_rank_one_term).
     CmMod cm_mod_{};
 
     /// Build \ref cap_g_to_cap_col_ from \ref cap_mesh_global_node_ids_.
@@ -487,23 +485,19 @@ public:
     /// @param[in] com_mod The simulation data.
     void initialize_cap(ComMod& com_mod);
 
-    /// @brief Append the cap contribution to the flow rate derivative of a
-    /// linear solver face.
+    /// @brief Assemble the rank-one contribution to the tangent matrix
+    /// arising from pressure feedback.
     ///
-    /// The process that holds the cap computes the contribution from the
-    /// current cap mesh state and broadcasts it. Every process has to make
-    /// this call.
+    /// All processes participate, including those without local wall or cap nodes.
+    /// The cap contributes only to the flow rate derivative.
     ///
-    /// @param[in] com_mod The simulation data.
-    /// @param[in,out] lhs_face The linear solver face, one of
-    ///   com_mod.lhs.face, whose flow rate derivative is extended.
-    /// @param[in] cfg The configuration in which the cap is integrated.
-    /// @param[in] displacement_per_velocity The change of the displacement of
-    ///   a node per unit change of its velocity. Zero if the flow rate does
-    ///   not depend on the displacement.
-    void append_cap_flowrate_derivative(ComMod& com_mod, fsi_linear_solver::FSILS_faceType& lhs_face,
-                                        consts::MechanicalConfigurationType cfg,
-                                        double displacement_per_velocity) const;
+    /// @param[in] com_mod Supplies the current equation, time step and communication data.
+    /// @param[in] lBc Supplies the pressure derivative \c r and boundary condition flags.
+    /// @param[in] solutions Supplies displacements and velocities at the current iterate.
+    /// @return The unscaled term in local mesh numbering, with coefficient
+    ///   \f$\gamma \Delta t\,\partial p/\partial Q\f$.
+    svmp::RankOneTerm assemble_rank_one_term(const ComMod& com_mod, const bcType& lBc,
+                                             const SolutionStates& solutions) const;
 
     /// @brief Extra volumetric flux through the cap (old/new timestep); {0,0} if no cap; MPI-safe on all ranks.
     std::pair<double, double> calculate_cap_contribution(ComMod& com_mod, const CmMod& cm_mod,

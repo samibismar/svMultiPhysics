@@ -9,6 +9,10 @@
 #ifndef FILS_API_H
 #define FILS_API_H
 
+namespace svmp {
+struct RankOneTerm;
+}
+
 namespace fsi_linear_solver {
 
 /// @todo[michelebucelli] Most if not all the functions below would fit well as
@@ -33,6 +37,14 @@ namespace fsi_linear_solver {
 void fsils_bc_create(FSILS_lhsType &lhs, int faIn, BcType BC_type,
                      const Vector<int> &gNodes, const Array<double> &Val);
 
+/// @brief Create a Dirichlet or Neumann face using the supplied sharing flag.
+///
+/// @param[in] face_is_shared True if more than one process has nodes on
+///   the face. All processes must supply the same value.
+void fsils_bc_create(FSILS_lhsType &lhs, int faIn, BcType BC_type,
+                     const Vector<int> &gNodes, const Array<double> &Val,
+                     bool face_is_shared);
+
 /// @brief Create the face of a Dirichlet or Neumann boundary condition in the
 /// linear system, with all its nodal values equal to zero.
 ///
@@ -52,47 +64,38 @@ void fsils_bc_free(FSILS_lhsType& lhs, int faIn);
 
 /// @brief Update the two vectors of the coupling operator of a Neumann face.
 ///
-/// Both are summed over the processes that share the face. The first replaces
-/// lhs.face[faIn].unit_pressure_load. The second replaces
-/// lhs.face[faIn].flowrate_derivative, at the nodes of the face that this
-/// process owns; entries appended by fsils_bc_append_flowrate_derivative()
-/// are dropped.
+/// The caller must sum both wall vectors over the processes that share the
+/// face. The first replaces lhs.face[faIn].unit_pressure_load. The second
+/// replaces lhs.face[faIn].flowrate_derivative at the nodes that this
+/// process owns, including any cap entries.
 ///
 /// @param[in,out] lhs The left-hand side of the linear system. Only
 ///   lhs.face[faIn] is modified.
 /// @param[in] faIn The index of the face in lhs.face.
-/// @param[in] unit_pressure_load The integral over the face of N_a * n, for
-///   each face node a (N_a: shape function, n: normal). Its size and node
-///   order are those of the values that the face was created with.
-/// @param[in] flowrate_derivative The derivative of the flow rate through the
-///   face with respect to the velocity of each face node, with the same size
-///   and node order.
-void fsils_bc_update(FSILS_lhsType &lhs, int faIn,
-                     const Array<double> &unit_pressure_load,
-                     const Array<double> &flowrate_derivative);
+/// @param[in] term The two vectors in local mesh numbering. The left factor
+///   is the integral over the face of N_a * n, for each face node a
+///   (N_a: shape function, n: normal). Its size and node order are those
+///   of the values that the face was created with. The right factor is the
+///   derivative of the flow rate with respect to the nodal velocities.
+///   Its columns follow term.right_nodes. Repeated entries are kept
+///   separately and contribute additively.
+void fsils_bc_update(FSILS_lhsType &lhs, int faIn, const svmp::RankOneTerm &term);
 
-/// @brief Add values to the flow rate derivative of a Neumann face.
+/// @brief Sum the values at each listed node over the processes that share it.
 ///
-/// The flow rate derivative is a list of (node, value) entries that is only
-/// used in scalar products, where two entries of the same node act as one
-/// entry holding their sum. So the values are appended as new entries, without
-/// looking for an existing entry of the same node.
+/// Does nothing if is_shared is false. Otherwise every process must
+/// participate, including those with no listed nodes.
 ///
-/// Only the nodes that this process owns are appended. The values are not
-/// summed over processes: each must be the complete value at its node.
-///
-/// @param[in] lhs The left-hand side of the linear system that the face
-///   belongs to.
-/// @param[in,out] face The face, whose flowrate_derivative_node_indices,
-///   flowrate_derivative and scaled_flowrate_derivative are extended.
-/// @param[in] gNodes The mesh indices of the nodes of the entries.
-/// @param[in] values The values at those nodes. Its number of rows is the
-///   number of components per node of the face, and its number of columns is
-///   the number of nodes.
-void fsils_bc_append_flowrate_derivative(const FSILS_lhsType &lhs,
-                                         FSILS_faceType &face,
-                                         const Vector<int> &gNodes,
-                                         const Array<double> &values);
+/// @param[in] lhs Supplies the node mapping and communication data.
+/// @param[in] gNodes The local mesh indices of the face nodes.
+/// @param[in] is_shared True on all processes if more than one process
+///   has nodes of the face, false on all processes otherwise.
+/// @param[in,out] values One column per node in the order of gNodes.
+///   Any trailing columns are left unchanged.
+void sum_nodal_values_over_processes(const FSILS_lhsType &lhs,
+                                     const Vector<int> &gNodes,
+                                     bool is_shared,
+                                     Array<double> &values);
 
 void fsils_commus(const FSILS_lhsType& lhs, Vector<double>& R); 
 

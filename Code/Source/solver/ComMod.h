@@ -104,6 +104,10 @@ class bcType
     // (Neu - struct/ustruct only)
     bool flwP = false;
 
+    // Whether more than one process has nodes on the face.
+    // Set only for Neumann BCs with the iBC_res flag.
+    bool face_is_shared = false;
+
     // Strong/Weak application of Dirichlet BC
     int clsFlgRis = 0;
 

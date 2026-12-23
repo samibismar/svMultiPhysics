@@ -10,6 +10,7 @@
 #include "eq_assem.h"
 #include "fluid/fluid.h"
 #include "fs.h"
+#include "fsils_api.hpp"
 #include "lhsa.h"
 #include "mat_fun.h"
 #include "nn.h"
@@ -1503,6 +1504,22 @@ void set_bc_neu(ComMod& com_mod, const CmMod& cm_mod, const SolutionStates& solu
   }
 }
 
+/// @brief Assemble a rank-one contribution for resistance, RCR,
+/// or legacy coupled Neumann boundary conditions.
+static svmp::RankOneTerm assemble_rank_one_term(const ComMod& com_mod, const bcType& lBc,
+                                               const faceType& lFa, const SolutionStates& solutions)
+{
+  const auto& eq = com_mod.eq[com_mod.cEq];
+  svmp::RankOneTerm term;
+  term.coefficient = eq.gam * com_mod.dt * lBc.r;
+  term.left_nodes = lFa.gN;
+  term.left_values.resize(com_mod.nsd, lFa.nNo);
+  term.right_nodes = lFa.gN;
+  term.right_values.resize(com_mod.nsd, lFa.nNo);
+  eq_assem::fsi_ls_upd(com_mod, lBc, lFa, solutions, term.left_values, term.right_values);
+  return term;
+}
+
 /// @brief Set Neumann BC
 //
 void set_bc_neu_l(ComMod& com_mod, const CmMod& cm_mod, const bcType& lBc, const faceType& lFa, const SolutionStates& solutions)
@@ -1640,15 +1657,14 @@ void set_bc_neu_l(ComMod& com_mod, const CmMod& cm_mod, const bcType& lBc, const
     eq_assem::b_assem_neu_bc(com_mod, lFa, hg, solutions);
   }
 
+  if (utils::btest(lBc.bType, iBC_res) && (lBc.flwP || com_mod.mvMsh)) {
+    const auto term = utils::btest(lBc.bType, iBC_Coupled)
+        ? lBc.coupled_bc.assemble_rank_one_term(com_mod, lBc, solutions)
+        : assemble_rank_one_term(com_mod, lBc, lFa, solutions);
+    com_mod.add_rank_one_term(term);
 
-  // Now update surface integrals involved in coupled/resistance BC
-  // contribution to stiffness matrix to reflect deformed geometry.
-  // We must do this if we have a resistance boundary condition and
-  // a follower pressure load (struct/ustruct) or a moving mesh (FSI)
-  if (utils::btest(lBc.bType, iBC_res)) {
-    if (lBc.flwP || com_mod.mvMsh) {
-      eq_assem::fsi_ls_upd(com_mod, lBc, lFa, solutions);
-    }
+    // Keep the face data until all linear solvers consume the common collection.
+    fsi_linear_solver::fsils_bc_update(com_mod.lhs, lBc.lsPtr, term);
   }
   // Now treat Robin BC (stiffness and damping) here
   if (lBc.robin_bc.is_initialized()) {

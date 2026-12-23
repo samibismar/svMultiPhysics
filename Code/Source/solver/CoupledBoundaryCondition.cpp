@@ -5,7 +5,7 @@
 #include "ComMod.h"
 #include "VtkData.h"
 #include "all_fun.h"
-#include "fsils_api.hpp"
+#include "eq_assem.h"
 #include "nn.h"
 #include "utils.h"
 #include <algorithm>
@@ -1313,14 +1313,23 @@ Array<double> CappingSurface::compute_flowrate_derivative(
   return flowrate_derivative;
 }
 
-void CoupledBoundaryCondition::append_cap_flowrate_derivative(
-    ComMod &com_mod, fsi_linear_solver::FSILS_faceType &lhs_face,
-    consts::MechanicalConfigurationType cfg,
-    double displacement_per_velocity) const {
-  // Do nothing if there's no cap nodes (the number of cap nodes is the same on
-  // all ranks).
+svmp::RankOneTerm CoupledBoundaryCondition::assemble_rank_one_term(
+    const ComMod& com_mod, const bcType& lBc, const SolutionStates& solutions) const {
+  const auto& eq = com_mod.eq[com_mod.cEq];
+  const int num_cap_nodes = cap_node_mesh_indices_.size();
+  svmp::RankOneTerm term;
+  term.coefficient = eq.gam * com_mod.dt * lBc.r;
+  term.left_nodes = face_->gN;
+  term.left_values.resize(com_mod.nsd, face_->nNo);
+  term.right_nodes.resize(face_->nNo + num_cap_nodes);
+  term.right_values.resize(com_mod.nsd, face_->nNo + num_cap_nodes);
+  for (int a = 0; a < face_->nNo; a++) {
+    term.right_nodes(a) = face_->gN(a);
+  }
+
+  eq_assem::fsi_ls_upd(com_mod, lBc, *face_, solutions, term.left_values, term.right_values);
   if (cap_n_no_ == 0) {
-    return;
+    return term;
   }
 
   // The cap contribution at the cap nodes, in the order of
@@ -1329,29 +1338,22 @@ void CoupledBoundaryCondition::append_cap_flowrate_derivative(
   Array<double> cap_flowrate_derivative(com_mod.nsd, cap_n_no_);
 
   if (owns_cap_ && cap_) {
+    const double displacement_per_velocity =
+        eq.phys == consts::EquationType::phys_struct ? eq.beta * com_mod.dt / eq.gam : 0.0;
     cap_flowrate_derivative = cap_->compute_flowrate_derivative(
-        cfg, cap_global_mesh_state_, displacement_per_velocity);
+        consts::MechanicalConfigurationType::new_timestep, cap_global_mesh_state_,
+        displacement_per_velocity);
   }
 
   com_mod.cm.bcast(cm_mod_, cap_flowrate_derivative);
 
-  // The contribution at the cap nodes that are in the mesh of this process.
-  if (cap_node_mesh_indices_.empty()) {
-    return;
+  // Cap values are already global. Keep separate columns where wall and cap overlap.
+  for (int b = 0; b < num_cap_nodes; b++) {
+    const int column = face_->nNo + b;
+    term.right_nodes(column) = cap_node_mesh_indices_[b];
+    term.right_values.set_col(column, cap_flowrate_derivative.col(cap_node_columns_[b]));
   }
-
-  const int num_nodes = cap_node_mesh_indices_.size();
-  Vector<int> gNodes(num_nodes);
-  Array<double> values(com_mod.nsd, num_nodes);
-
-  for (int b = 0; b < num_nodes; b++) {
-    gNodes(b) = cap_node_mesh_indices_[b];
-    values.set_col(b, cap_flowrate_derivative.col(cap_node_columns_[b]));
-  }
-
-  // Appends the nodes that this process owns.
-  fsi_linear_solver::fsils_bc_append_flowrate_derivative(com_mod.lhs, lhs_face,
-                                                         gNodes, values);
+  return term;
 }
 
 /// @brief Broadcasts the coupled Neumann pressure to all ranks.

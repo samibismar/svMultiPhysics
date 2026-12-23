@@ -721,7 +721,7 @@ void face_ini(Simulation* simulation, mshType& lM, faceType& lFa, const Solution
 //------------
 //
 // Modifies:
-//   lBc.lsPtr 
+//   lBc.lsPtr, lBc.face_is_shared
 //
 // Replicates 'SUBROUTINE FSILSINI'.
 //
@@ -825,9 +825,11 @@ void fsi_ls_ini(ComMod& com_mod, const CmMod& cm_mod, bcType& lBc, const faceTyp
 
       lsPtr = lsPtr + 1;
       lBc.lsPtr = lsPtr;
-      
+      lBc.face_is_shared = cm.reduce(cm_mod, nNo != 0 ? 1 : 0) > 1;
+
       // Fills lhs.face(i) variables, including unit_pressure_load
-      fsils_bc_create(com_mod.lhs, lsPtr, BcType::BC_TYPE_Neu, gNodes, sVl); 
+      fsils_bc_create(com_mod.lhs, lsPtr, BcType::BC_TYPE_Neu, gNodes, sVl,
+                      lBc.face_is_shared);
     } else {
       lBc.lsPtr = -1;
     }

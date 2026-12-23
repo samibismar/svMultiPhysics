@@ -3,7 +3,9 @@
 
 #include "fsils_api.hpp"
 #include "fils_struct.hpp"
+#include "RankOneTerms.h"
 
+#include <optional>
 #include <vector>
 
 namespace fsi_linear_solver {
@@ -51,56 +53,51 @@ bool is_shared_between_processes(const FSILS_lhsType &lhs, int nNo) {
   return num_processes_with_nodes > 1;
 }
 
-/// @brief Sum the values at each node of a face over the processes that have
-/// the node.
-///
-/// Does nothing if face.sharedFlag is false. Otherwise every process has to
-/// make this call.
-///
-/// @param[in] lhs The left-hand side of the linear system.
-/// @param[in] face The face, whose sharedFlag, dof and glob are read.
-/// @param[in,out] values The values at the nodes of the face (face.dof x the
-///   number of nodes, nodes ordered as in face.glob), replaced by their sums.
+} // namespace
+
 void sum_nodal_values_over_processes(const FSILS_lhsType &lhs,
-                                     const FSILS_faceType &face,
+                                     const Vector<int> &gNodes,
+                                     bool is_shared,
                                      Array<double> &values) {
-  if (!face.sharedFlag) {
+  if (!is_shared) {
     return;
   }
 
-  Array<double> v(face.dof, lhs.nNo);
+  const int dof = values.nrows();
+  Array<double> v(dof, lhs.nNo);
 
-  for (int a = 0; a < values.ncols(); a++) {
-    int Ac = face.glob(a);
-    for (int i = 0; i < face.dof; i++) {
+  for (int a = 0; a < gNodes.size(); a++) {
+    const int Ac = lhs.map(gNodes(a));
+    for (int i = 0; i < dof; i++) {
       v(i, Ac) = values(i, a);
     }
   }
 
-  fsils_commuv(lhs, face.dof, v);
+  fsils_commuv(lhs, dof, v);
 
-  for (int a = 0; a < values.ncols(); a++) {
-    int Ac = face.glob(a);
-    for (int i = 0; i < face.dof; i++) {
+  for (int a = 0; a < gNodes.size(); a++) {
+    const int Ac = lhs.map(gNodes(a));
+    for (int i = 0; i < dof; i++) {
       values(i, a) = v(i, Ac);
     }
   }
 }
 
-/// @brief Append to the flow rate derivative of a Neumann face the values at
-/// the nodes that this process owns.
+namespace {
+
+/// @brief Replace the flow rate derivative with the columns this process owns.
 ///
 /// @param[in] lhs The left-hand side that the face belongs to.
 /// @param[in,out] face The face, whose flowrate_derivative_node_indices,
-///   flowrate_derivative and scaled_flowrate_derivative are extended.
+///   flowrate_derivative and scaled_flowrate_derivative are replaced.
 /// @param[in] node_indices The linear solver index of the node of each column
 ///   of 'values'.
 /// @param[in] values The values at those nodes (face.dof x the number of
 ///   nodes).
-void append_owned_flowrate_derivative(const FSILS_lhsType &lhs,
-                                      FSILS_faceType &face,
-                                      const Vector<int> &node_indices,
-                                      const Array<double> &values) {
+void set_owned_flowrate_derivative(const FSILS_lhsType &lhs,
+                                   FSILS_faceType &face,
+                                   const Vector<int> &node_indices,
+                                   const Array<double> &values) {
   // Columns of 'values' whose node this process owns. Those are the nodes
   // that the linear solver numbers first.
   std::vector<int> owned_columns;
@@ -111,57 +108,21 @@ void append_owned_flowrate_derivative(const FSILS_lhsType &lhs,
     }
   }
 
-  if (owned_columns.empty()) {
-    return;
-  }
+  const int count = owned_columns.size();
+  face.flowrate_derivative_node_indices.resize(count);
+  face.flowrate_derivative.resize(face.dof, count);
+  face.scaled_flowrate_derivative.resize(face.dof, count);
 
-  const int num_old = face.flowrate_derivative.ncols();
-  const int num_new = owned_columns.size();
-
-  Vector<int> new_node_indices(num_old + num_new);
-  Array<double> new_values(face.dof, num_old + num_new);
-
-  for (int b = 0; b < num_old; b++) {
-    new_node_indices(b) = face.flowrate_derivative_node_indices(b);
-    new_values.set_col(b, face.flowrate_derivative.col(b));
-  }
-
-  for (int b = 0; b < num_new; b++) {
+  for (int b = 0; b < count; b++) {
     const int a = owned_columns[b];
-    new_node_indices(num_old + b) = node_indices(a);
-    new_values.set_col(num_old + b, values.col(a));
+    face.flowrate_derivative_node_indices(b) = node_indices(a);
+    face.flowrate_derivative.set_col(b, values.col(a));
   }
-
-  face.flowrate_derivative_node_indices = new_node_indices;
-  face.flowrate_derivative = new_values;
-  face.scaled_flowrate_derivative.resize(face.dof, num_old + num_new);
 }
 
-/// @brief Set the flow rate derivative of a Neumann face from values given at
-/// the nodes of the face.
-///
-/// The flow rate derivative keeps the nodes of the face that this process
-/// owns.
-///
-/// @param[in] lhs The left-hand side that the face belongs to.
-/// @param[in,out] face The face, whose flowrate_derivative_node_indices,
-///   flowrate_derivative and scaled_flowrate_derivative are replaced.
-/// @param[in] values The values at the nodes of the face (face.dof x face.nNo,
-///   nodes ordered as in face.glob).
-void set_flowrate_derivative_on_face_nodes(const FSILS_lhsType &lhs,
-                                           FSILS_faceType &face,
-                                           const Array<double> &values) {
-  face.flowrate_derivative_node_indices.resize(0);
-  face.flowrate_derivative.resize(face.dof, 0);
-  face.scaled_flowrate_derivative.resize(face.dof, 0);
-
-  append_owned_flowrate_derivative(lhs, face, face.glob, values);
-}
-
-} // namespace
-
-void fsils_bc_create(FSILS_lhsType &lhs, int faIn, BcType BC_type,
-                     const Vector<int> &gNodes, const Array<double> &Val) {
+void create_face(FSILS_lhsType &lhs, int faIn, BcType BC_type,
+                 const Vector<int> &gNodes, const Array<double> &Val,
+                 std::optional<bool> face_is_shared) {
   using namespace consts;
 
   // Number of components per node
@@ -201,26 +162,41 @@ void fsils_bc_create(FSILS_lhsType &lhs, int faIn, BcType BC_type,
   lhs.face[faIn].bGrp = BC_type;
   lhs.face[faIn].glob = linear_solver_node_indices(lhs, gNodes);
 
-  lhs.face[faIn].sharedFlag = is_shared_between_processes(lhs, nNo);
+  lhs.face[faIn].sharedFlag = face_is_shared.has_value()
+                                 ? *face_is_shared
+                                 : is_shared_between_processes(lhs, nNo);
 
   // Store the values and synchronize them on nodes on boundary between
   // processes.
   if (BC_type == BcType::BC_TYPE_Dir) {
     lhs.face[faIn].free_component_mask = Val;
 
-    sum_nodal_values_over_processes(lhs, lhs.face[faIn],
+    sum_nodal_values_over_processes(lhs, gNodes, lhs.face[faIn].sharedFlag,
                                     lhs.face[faIn].free_component_mask);
   } else {
     lhs.face[faIn].unit_pressure_load = Val;
 
-    sum_nodal_values_over_processes(lhs, lhs.face[faIn],
+    sum_nodal_values_over_processes(lhs, gNodes, lhs.face[faIn].sharedFlag,
                                     lhs.face[faIn].unit_pressure_load);
 
     lhs.face[faIn].scaled_unit_pressure_load.resize(dof, nNo);
 
-    set_flowrate_derivative_on_face_nodes(lhs, lhs.face[faIn],
-                                          lhs.face[faIn].unit_pressure_load);
+    set_owned_flowrate_derivative(lhs, lhs.face[faIn], lhs.face[faIn].glob,
+                                  lhs.face[faIn].unit_pressure_load);
   }
+}
+
+} // namespace
+
+void fsils_bc_create(FSILS_lhsType &lhs, int faIn, BcType BC_type,
+                     const Vector<int> &gNodes, const Array<double> &Val) {
+  create_face(lhs, faIn, BC_type, gNodes, Val, std::nullopt);
+}
+
+void fsils_bc_create(FSILS_lhsType &lhs, int faIn, BcType BC_type,
+                     const Vector<int> &gNodes, const Array<double> &Val,
+                     bool face_is_shared) {
+  create_face(lhs, faIn, BC_type, gNodes, Val, face_is_shared);
 }
 
 void fsils_bc_create(FSILS_lhsType &lhs, int faIn, int dof, BcType BC_type,
@@ -249,26 +225,10 @@ void fsils_bc_free(FSILS_lhsType& lhs, int faIn)
 
 }
 
-void fsils_bc_update(FSILS_lhsType &lhs, int faIn,
-                     const Array<double> &unit_pressure_load,
-                     const Array<double> &flowrate_derivative) {
-  lhs.face[faIn].unit_pressure_load = unit_pressure_load;
-  sum_nodal_values_over_processes(lhs, lhs.face[faIn],
-                                  lhs.face[faIn].unit_pressure_load);
-
-  Array<double> summed_flowrate_derivative = flowrate_derivative;
-  sum_nodal_values_over_processes(lhs, lhs.face[faIn],
-                                  summed_flowrate_derivative);
-  set_flowrate_derivative_on_face_nodes(lhs, lhs.face[faIn],
-                                        summed_flowrate_derivative);
-}
-
-void fsils_bc_append_flowrate_derivative(const FSILS_lhsType &lhs,
-                                         FSILS_faceType &face,
-                                         const Vector<int> &gNodes,
-                                         const Array<double> &values) {
-
-  append_owned_flowrate_derivative(
-      lhs, face, linear_solver_node_indices(lhs, gNodes), values);
+void fsils_bc_update(FSILS_lhsType &lhs, int faIn, const svmp::RankOneTerm &term) {
+  auto &face = lhs.face[faIn];
+  face.unit_pressure_load = term.left_values;
+  set_owned_flowrate_derivative(lhs, face, linear_solver_node_indices(lhs, term.right_nodes),
+                                term.right_values);
 }
 };

@@ -5,6 +5,7 @@
 
 #include "all_fun.h"
 #include "consts.h"
+#include "fsils_api.hpp"
 #include "lhsa.h"
 #include "nn.h"
 #include "utils.h"
@@ -22,8 +23,6 @@
 #include "fluid/stokes.h"
 #include "solid/sv_struct.h"
 #include "solid/ustruct.h"
-
-#include <fsils_api.hpp>
 
 #include <math.h>
 
@@ -286,11 +285,11 @@ void b_neu_folw_p(ComMod& com_mod, const bcType& lBc, const faceType& lFa, const
   }
 }
 
-void fsi_ls_upd(ComMod& com_mod, const bcType& lBc, const faceType& lFa, const SolutionStates& solutions)
+void fsi_ls_upd(const ComMod& com_mod, const bcType& lBc, const faceType& lFa,
+                const SolutionStates& solutions, Array<double>& unit_pressure_load_on_face_nodes,
+                Array<double>& flowrate_derivative_on_face_nodes)
 {
   using namespace consts;
-  using namespace utils;
-  using namespace fsi_linear_solver;
 
   #define n_debug_fsi_ls_upd
   #ifdef debug_fsi_ls_upd
@@ -308,7 +307,6 @@ void fsi_ls_upd(ComMod& com_mod, const bcType& lBc, const faceType& lFa, const S
   // the intermediate configuration, where the residual of the follower
   // pressure load is assembled.
   Array<double> unit_pressure_load(nsd, tnNo);
-  Array<double> unit_pressure_load_on_face_nodes(nsd, nNo);
 
   const auto &eq = com_mod.eq[com_mod.cEq];
   const auto &Yn = solutions.current.get_velocity();
@@ -328,7 +326,6 @@ void fsi_ls_upd(ComMod& com_mod, const bcType& lBc, const faceType& lFa, const S
   // the change of displacement per unit change of velocity that an increment
   // of the unknown produces.
   Array<double> flowrate_derivative(nsd, tnNo);
-  Array<double> flowrate_derivative_on_face_nodes(nsd, nNo);
   const double displacement_per_velocity = eq.beta * com_mod.dt / eq.gam;
 
   // Updating the value of the surface integrals using the deformed
@@ -385,29 +382,16 @@ void fsi_ls_upd(ComMod& com_mod, const bcType& lBc, const faceType& lFa, const S
     }
   }
 
-  for (int a = 0; a < lFa.nNo; a++) {
+  for (int a = 0; a < nNo; a++) {
     int Ac = lFa.gN(a);
     unit_pressure_load_on_face_nodes.set_col(a, unit_pressure_load.col(Ac));
     flowrate_derivative_on_face_nodes.set_col(a, flowrate_derivative.col(Ac));
   }
 
-  // Update the unit pressure load and the flow rate derivative of lhs.face(i)
-  fsils_bc_update(com_mod.lhs, lBc.lsPtr, unit_pressure_load_on_face_nodes,
-                  flowrate_derivative_on_face_nodes);
-
-  // If this is a Coupled BC with a cap, append the cap contribution to the
-  // flow rate derivative of the linear solver face
-  if (utils::btest(lBc.bType, static_cast<int>(BoundaryConditionType::bType_Coupled))) {
-    auto& face = com_mod.lhs.face[lBc.lsPtr];
-    auto cfg = MechanicalConfigurationType::new_timestep;
-
-    auto& cpl = lBc.coupled_bc;
-    if (cpl.has_cap()) {
-      cpl.append_cap_flowrate_derivative(
-          com_mod, face, cfg,
-          flowrate_depends_on_displacement ? displacement_per_velocity : 0.0);
-    }
-  }
+  fsi_linear_solver::sum_nodal_values_over_processes(
+      com_mod.lhs, lFa.gN, lBc.face_is_shared, unit_pressure_load_on_face_nodes);
+  fsi_linear_solver::sum_nodal_values_over_processes(
+      com_mod.lhs, lFa.gN, lBc.face_is_shared, flowrate_derivative_on_face_nodes);
 }
 
 /// @brief This routine assembles the equation on a given mesh.
