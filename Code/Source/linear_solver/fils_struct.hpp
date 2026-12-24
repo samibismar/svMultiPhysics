@@ -5,6 +5,7 @@
 #define FSI_LINEAR_SOLVER_H 
 
 #include "CmMod.h"
+#include "RankOneTerms.h"
 
 #include "mpi.h"
 
@@ -208,6 +209,15 @@ class FSILS_lhsType
     std::vector<FSILS_cSType> cS;
 
     std::vector<FSILS_faceType> face;
+
+    /// @brief Rank-one contributions to the current system matrix, stored in factored form.
+    svmp::RankOneTerms rank_one_terms;
+
+    /// @brief Submit an unscaled contribution using the current mesh's local node indices.
+    void add_rank_one_term(const svmp::RankOneTerm& term)
+    {
+      rank_one_terms.add(term, map, mynNo);
+    }
 };
 
 class FSILS_subLsType 

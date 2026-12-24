@@ -372,6 +372,8 @@ void fsils_lhs_create(FSILS_lhsType& lhs, FSILS_commuType& commu, int gnNo, int 
 //
 void fsils_lhs_free(FSILS_lhsType& lhs)
 {
+  lhs.rank_one_terms.clear();
+
   for (int faIn = 0; faIn < lhs.nFaces; faIn++) {
     if (lhs.face[faIn].foC) {
       fsils_bc_free(lhs, faIn);

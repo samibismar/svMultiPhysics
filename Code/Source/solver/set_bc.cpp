@@ -1661,7 +1661,7 @@ void set_bc_neu_l(ComMod& com_mod, const CmMod& cm_mod, const bcType& lBc, const
     const auto term = utils::btest(lBc.bType, iBC_Coupled)
         ? lBc.coupled_bc.assemble_rank_one_term(com_mod, lBc, solutions)
         : assemble_rank_one_term(com_mod, lBc, lFa, solutions);
-    com_mod.add_rank_one_term(term);
+    com_mod.lhs.add_rank_one_term(term);
 
     // Keep the face data until all linear solvers consume the common collection.
     fsi_linear_solver::fsils_bc_update(com_mod.lhs, lBc.lsPtr, term);
