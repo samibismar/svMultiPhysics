@@ -721,7 +721,7 @@ void face_ini(Simulation* simulation, mshType& lM, faceType& lFa, const Solution
 //------------
 //
 // Modifies:
-//   lBc.lsPtr, lBc.face_is_shared
+//   lBc.lsPtr, lBc.face_is_shared, lBc.cached_rank_one_term
 //
 // Replicates 'SUBROUTINE FSILSINI'.
 //
@@ -826,10 +826,20 @@ void fsi_ls_ini(ComMod& com_mod, const CmMod& cm_mod, bcType& lBc, const faceTyp
       lsPtr = lsPtr + 1;
       lBc.lsPtr = lsPtr;
       lBc.face_is_shared = cm.reduce(cm_mod, nNo != 0 ? 1 : 0) > 1;
+      sum_nodal_values_over_processes(com_mod.lhs, gNodes, lBc.face_is_shared, sVl);
 
-      // Fills lhs.face(i) variables, including unit_pressure_load
-      fsils_bc_create(com_mod.lhs, lsPtr, BcType::BC_TYPE_Neu, gNodes, sVl,
-                      lBc.face_is_shared);
+      const bool moving = lBc.flwP || com_mod.mvMsh;
+      if (!moving || btest(lBc.bType, iBC_Ris0D)) {
+        auto& term = lBc.cached_rank_one_term;
+        term.left_nodes = gNodes;
+        term.left_values = sVl;
+        term.right_nodes = gNodes;
+        term.right_values = sVl;
+      }
+
+      // Keep the face data until all linear solvers consume the common collection.
+      fsils_bc_create_from_assembled_values(com_mod.lhs, lsPtr, BcType::BC_TYPE_Neu,
+                                           gNodes, sVl, lBc.face_is_shared);
     } else {
       lBc.lsPtr = -1;
     }

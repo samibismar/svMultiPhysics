@@ -37,13 +37,14 @@ namespace fsi_linear_solver {
 void fsils_bc_create(FSILS_lhsType &lhs, int faIn, BcType BC_type,
                      const Vector<int> &gNodes, const Array<double> &Val);
 
-/// @brief Create a Dirichlet or Neumann face using the supplied sharing flag.
+/// @brief Create a Dirichlet or Neumann face from values already summed
+/// at shared nodes. No communication is performed.
 ///
 /// @param[in] face_is_shared True if more than one process has nodes on
 ///   the face. All processes must supply the same value.
-void fsils_bc_create(FSILS_lhsType &lhs, int faIn, BcType BC_type,
-                     const Vector<int> &gNodes, const Array<double> &Val,
-                     bool face_is_shared);
+void fsils_bc_create_from_assembled_values(FSILS_lhsType &lhs, int faIn, BcType BC_type,
+                                           const Vector<int> &gNodes, const Array<double> &Val,
+                                           bool face_is_shared);
 
 /// @brief Create the face of a Dirichlet or Neumann boundary condition in the
 /// linear system, with all its nodal values equal to zero.

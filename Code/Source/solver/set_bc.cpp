@@ -1455,6 +1455,9 @@ void set_bc_dir_wl(ComMod& com_mod, const bcType& lBc, const mshType& lM, const 
   }
 }
 
+static void submit_rank_one_term(ComMod& com_mod, bcType& bc, const faceType& face,
+                                 const SolutionStates& solutions);
+
 /// @brief Set outlet BCs.
 //
 void set_bc_neu(ComMod& com_mod, const CmMod& cm_mod, const SolutionStates& solutions)
@@ -1484,8 +1487,6 @@ void set_bc_neu(ComMod& com_mod, const CmMod& cm_mod, const SolutionStates& solu
     dmsg << "----- iBc " << iBc+1;
     #endif
 
-    if (utils::btest(bc.bType, iBC_Ris0D))  {continue;}
-
     // Coupled BCs with DIR type must be handled by set_bc_dir (velocity profile),
     // not here.  Only NEU Coupled BCs get a Neumann pressure traction.
     bool isCoupledDir = utils::btest(bc.bType, iBC_Coupled) &&
@@ -1496,7 +1497,15 @@ void set_bc_neu(ComMod& com_mod, const CmMod& cm_mod, const SolutionStates& solu
       dmsg << "iFa: " << iFa+1;
       dmsg << "name: " << com_mod.msh[iM].fa[iFa].name;
       #endif
-      set_bc_neu_l(com_mod, cm_mod, bc, com_mod.msh[iM].fa[iFa], solutions);
+      const auto& face = com_mod.msh[iM].fa[iFa];
+      // RIS0D residuals are assembled later in ris0d_bc().
+      // Submit rank-one terms here to preserve boundary condition order.
+      if (!utils::btest(bc.bType, iBC_Ris0D)) {
+        set_bc_neu_l(com_mod, cm_mod, bc, face, solutions);
+      }
+      if (utils::btest(bc.bType, iBC_res)) {
+        submit_rank_one_term(com_mod, bc, face, solutions);
+      }
 
     } else if (utils::btest(bc.bType,iBC_trac)) { 
       set_bc_trac_l(com_mod, cm_mod, bc, com_mod.msh[iM].fa[iFa], solutions);
@@ -1518,6 +1527,34 @@ static svmp::RankOneTerm assemble_rank_one_term(const ComMod& com_mod, const bcT
   term.right_values.resize(com_mod.nsd, lFa.nNo);
   eq_assem::fsi_ls_upd(com_mod, lBc, lFa, solutions, term.left_values, term.right_values);
   return term;
+}
+
+/// @brief Submit the current Neumann contribution. A closed RIS0D valve
+/// retains its last factors but uses the current pressure sensitivity and time step.
+static void submit_rank_one_term(ComMod& com_mod, bcType& bc, const faceType& face,
+                                 const SolutionStates& solutions)
+{
+  using namespace consts;
+
+  const bool moving = bc.flwP || com_mod.mvMsh;
+  const bool ris0d = utils::btest(bc.bType, iBC_Ris0D);
+  if (!moving || (ris0d && bc.clsFlgRis == 1)) {
+    auto& term = bc.cached_rank_one_term;
+    term.coefficient = com_mod.eq[com_mod.cEq].gam * com_mod.dt * bc.r;
+    com_mod.lhs.add_rank_one_term(term);
+    return;
+  }
+
+  const auto term = utils::btest(bc.bType, iBC_Coupled)
+      ? bc.coupled_bc.assemble_rank_one_term(com_mod, bc, solutions)
+      : assemble_rank_one_term(com_mod, bc, face, solutions);
+  if (ris0d) {
+    bc.cached_rank_one_term = term;
+  }
+  com_mod.lhs.add_rank_one_term(term);
+
+  // Keep the face data until all linear solvers consume the common collection.
+  fsi_linear_solver::fsils_bc_update(com_mod.lhs, bc.lsPtr, term);
 }
 
 /// @brief Set Neumann BC
@@ -1657,15 +1694,6 @@ void set_bc_neu_l(ComMod& com_mod, const CmMod& cm_mod, const bcType& lBc, const
     eq_assem::b_assem_neu_bc(com_mod, lFa, hg, solutions);
   }
 
-  if (utils::btest(lBc.bType, iBC_res) && (lBc.flwP || com_mod.mvMsh)) {
-    const auto term = utils::btest(lBc.bType, iBC_Coupled)
-        ? lBc.coupled_bc.assemble_rank_one_term(com_mod, lBc, solutions)
-        : assemble_rank_one_term(com_mod, lBc, lFa, solutions);
-    com_mod.lhs.add_rank_one_term(term);
-
-    // Keep the face data until all linear solvers consume the common collection.
-    fsi_linear_solver::fsils_bc_update(com_mod.lhs, lBc.lsPtr, term);
-  }
   // Now treat Robin BC (stiffness and damping) here
   if (lBc.robin_bc.is_initialized()) {
     set_bc_rbnl(com_mod, lFa, lBc.robin_bc, solutions);

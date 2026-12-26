@@ -20,6 +20,7 @@
 #include "Fibers.h"
 #include "prestrain.h"
 #include "Parameters.h"
+#include "RankOneTerms.h"
 #include "RobinBoundaryCondition.h"
 #include "SolutionStates.h"
 #include "Timer.h"
@@ -106,6 +107,10 @@ class bcType
     // Whether more than one process has nodes on the face.
     // Set only for Neumann BCs with the iBC_res flag.
     bool face_is_shared = false;
+
+    /// @brief Unscaled rank-one factors in local mesh numbering for reuse
+    /// across assemblies.
+    svmp::RankOneTerm cached_rank_one_term;
 
     // Strong/Weak application of Dirichlet BC
     int clsFlgRis = 0;

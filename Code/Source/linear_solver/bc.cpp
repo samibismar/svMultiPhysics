@@ -122,7 +122,7 @@ void set_owned_flowrate_derivative(const FSILS_lhsType &lhs,
 
 void create_face(FSILS_lhsType &lhs, int faIn, BcType BC_type,
                  const Vector<int> &gNodes, const Array<double> &Val,
-                 std::optional<bool> face_is_shared) {
+                 std::optional<bool> assembled_face_is_shared) {
   using namespace consts;
 
   // Number of components per node
@@ -157,32 +157,25 @@ void create_face(FSILS_lhsType &lhs, int faIn, BcType BC_type,
     throw std::runtime_error("FSILS: faIn is smaller than zero");
   }
 
-  lhs.face[faIn].nNo = nNo;
-  lhs.face[faIn].dof = dof;
-  lhs.face[faIn].bGrp = BC_type;
-  lhs.face[faIn].glob = linear_solver_node_indices(lhs, gNodes);
+  auto &face = lhs.face[faIn];
+  face.nNo = nNo;
+  face.dof = dof;
+  face.bGrp = BC_type;
+  face.glob = linear_solver_node_indices(lhs, gNodes);
 
-  lhs.face[faIn].sharedFlag = face_is_shared.has_value()
-                                 ? *face_is_shared
-                                 : is_shared_between_processes(lhs, nNo);
-
-  // Store the values and synchronize them on nodes on boundary between
-  // processes.
-  if (BC_type == BcType::BC_TYPE_Dir) {
-    lhs.face[faIn].free_component_mask = Val;
-
-    sum_nodal_values_over_processes(lhs, gNodes, lhs.face[faIn].sharedFlag,
-                                    lhs.face[faIn].free_component_mask);
+  auto &values = BC_type == BcType::BC_TYPE_Dir ? face.free_component_mask
+                                               : face.unit_pressure_load;
+  values = Val;
+  if (assembled_face_is_shared.has_value()) {
+    face.sharedFlag = *assembled_face_is_shared;
   } else {
-    lhs.face[faIn].unit_pressure_load = Val;
+    face.sharedFlag = is_shared_between_processes(lhs, nNo);
+    sum_nodal_values_over_processes(lhs, gNodes, face.sharedFlag, values);
+  }
 
-    sum_nodal_values_over_processes(lhs, gNodes, lhs.face[faIn].sharedFlag,
-                                    lhs.face[faIn].unit_pressure_load);
-
-    lhs.face[faIn].scaled_unit_pressure_load.resize(dof, nNo);
-
-    set_owned_flowrate_derivative(lhs, lhs.face[faIn], lhs.face[faIn].glob,
-                                  lhs.face[faIn].unit_pressure_load);
+  if (BC_type == BcType::BC_TYPE_Neu) {
+    face.scaled_unit_pressure_load.resize(dof, nNo);
+    set_owned_flowrate_derivative(lhs, face, face.glob, face.unit_pressure_load);
   }
 }
 
@@ -193,9 +186,9 @@ void fsils_bc_create(FSILS_lhsType &lhs, int faIn, BcType BC_type,
   create_face(lhs, faIn, BC_type, gNodes, Val, std::nullopt);
 }
 
-void fsils_bc_create(FSILS_lhsType &lhs, int faIn, BcType BC_type,
-                     const Vector<int> &gNodes, const Array<double> &Val,
-                     bool face_is_shared) {
+void fsils_bc_create_from_assembled_values(FSILS_lhsType &lhs, int faIn, BcType BC_type,
+                                           const Vector<int> &gNodes, const Array<double> &Val,
+                                           bool face_is_shared) {
   create_face(lhs, faIn, BC_type, gNodes, Val, face_is_shared);
 }
 
